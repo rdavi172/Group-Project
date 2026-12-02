@@ -18,7 +18,17 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-model_loader.index()
+
+# =====================================================================
+# PRESENTATION SECTION [AJ - App Lifecycle]: Startup Table Creation
+# Talking point: Runs model_loader.index() on FastAPI startup instead of
+# module import time so pytest can import app without a live MySQL DB.
+# =====================================================================
+@app.on_event("startup")
+def on_startup():
+    model_loader.index()
+
+
 indexRoute.load_routes(app)
 
 
