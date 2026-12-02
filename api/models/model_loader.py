@@ -1,14 +1,12 @@
-from . import orders, order_details, customer, sandwiches, resources, recipes, payment, promotions, review
+# =====================================================================
+# PRESENTATION SECTION [AJ - Database Models]: Model Loader
+# Talking point: Imports SQLAlchemy models and creates tables in MySQL
+# on startup so orders, reviews, promotions, and sandwiches are ready.
+# =====================================================================
+from . import orders, order_details, sandwiches, recipes, resources, reviews, promotion
 from ..dependencies.database import engine
+from ..dependencies.database import Base
 
 
 def index():
-    customer.Base.metadata.create_all(engine)
-    promotions.Base.metadata.create_all(engine)
-    sandwiches.Base.metadata.create_all(engine)
-    resources.Base.metadata.create_all(engine)
-    recipes.Base.metadata.create_all(engine)
-    orders.Base.metadata.create_all(engine)
-    order_details.Base.metadata.create_all(engine)
-    payment.Base.metadata.create_all(engine)
-    review.Base.metadata.create_all(engine)
+    Base.metadata.create_all(engine)
