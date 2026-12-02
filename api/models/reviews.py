@@ -34,7 +34,5 @@ class Review(Base):
         default=lambda: datetime.now(timezone.utc),
     )
 
-    # Relationships — add `reviews = relationship("Review", back_populates="sandwich")`
-    # on Sandwich and `reviews = relationship("Review", back_populates="order")` on Order
-    sandwich = relationship("Sandwich", back_populates="reviews", lazy="joined")
-    order = relationship("Order", back_populates="reviews", lazy="joined")
+    sandwich = relationship("Sandwich", lazy="joined")
+    order = relationship("Order", lazy="joined")
