@@ -1,21 +1,54 @@
 from sqlalchemy.orm import Session
 from fastapi import HTTPException, status, Response, Depends
 from ..models import order_details as model
+from ..models import recipes as recipe_model
 from sqlalchemy.exc import SQLAlchemyError
 
 
-def create(db: Session, request):
-    new_item = model.OrderDetail(
-        order_id=request.order_id,
-        sandwich_id=request.sandwich_id,
-        amount=request.amount
-    )
+def use_ingredients(db: Session, items):
+    """items is a list of (menu_item_id, quantity) pairs.
+    Takes every ingredient the whole order needs out of stock,
+    or raises a 409 listing what's short (and takes nothing)."""
+    needed = {}
+    for menu_item_id, quantity in items:
+        recipes = db.query(recipe_model.Recipe).filter(
+            recipe_model.Recipe.sandwich_id == menu_item_id
+        ).all()
+        for recipe in recipes:
+            needed[recipe.resource] = needed.get(recipe.resource, 0) + recipe.amount * quantity
 
+    shortages = [
+        f"{resource.ingredient}: need {amount} {resource.unit}, only {resource.amount} in stock"
+        for resource, amount in needed.items()
+        if resource.amount < amount
+    ]
+    if shortages:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"message": "Not enough ingredients to fulfill this order.", "missing": shortages}
+        )
+
+    for resource, amount in needed.items():
+        resource.amount -= amount
+
+
+def create(db: Session, request):
     try:
+        use_ingredients(db, [(request.menu_item_id, request.amount)])
+
+        new_item = model.OrderDetail(
+            order_id=request.order_id,
+            menu_item_id=request.menu_item_id,
+            amount=request.amount,
+            subtotal=request.subtotal,
+            special_instructions=request.special_instructions
+        )
+
         db.add(new_item)
         db.commit()
         db.refresh(new_item)
     except SQLAlchemyError as e:
+        db.rollback()
         error = str(e.__dict__['orig'])
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=error)
 

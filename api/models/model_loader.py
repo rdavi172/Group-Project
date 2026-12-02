@@ -6,9 +6,7 @@
 from . import orders, order_details, sandwiches, recipes, resources, reviews, promotion
 from ..dependencies.database import engine
 from ..dependencies.database import Base
-from . import orders, order_details, customers, sandwiches, recipes, resources, reviews, promotion
-from ..dependencies.database import engine
-from ..dependencies.database import Base
+
 
 def index():
     Base.metadata.create_all(engine)

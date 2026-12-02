@@ -1,5 +1,5 @@
 from typing import Optional
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class OrderDetailBase(BaseModel):
@@ -11,7 +11,7 @@ class OrderDetailBase(BaseModel):
 
 
 class OrderDetailCreate(OrderDetailBase):
-    pass
+    amount: int = Field(..., gt=0)
 
 
 class OrderDetailUpdate(BaseModel):

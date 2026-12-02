@@ -15,6 +15,11 @@ def create(request: schema.OrderCreate, db: Session = Depends(get_db)):
     return controller.create(db=db, request=request)
 
 
+@router.post("/checkout", response_model=schema.Order)
+def checkout(request: schema.GuestCheckout, db: Session = Depends(get_db)):
+    return controller.checkout(db=db, request=request)
+
+
 @router.get("/", response_model=list[schema.Order])
 def read_all(db: Session = Depends(get_db)):
     return controller.read_all(db)
@@ -33,3 +38,7 @@ def update(item_id: int, request: schema.OrderUpdate, db: Session = Depends(get_
 @router.delete("/{item_id}")
 def delete(item_id: int, db: Session = Depends(get_db)):
     return controller.delete(db=db, item_id=item_id)
+
+@router.get("/track/{tracking_number}", response_model=schema.Order)
+def track_order(tracking_number: str, db: Session = Depends(get_db)):
+    return controller.track_order(db=db, tracking_number=tracking_number)
