@@ -1,6 +1,7 @@
 import uvicorn
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import RedirectResponse
 from .routers import index as indexRoute
 from .models import model_loader
 from .dependencies.config import conf
@@ -30,6 +31,11 @@ def on_startup():
 
 
 indexRoute.load_routes(app)
+
+
+@app.get("/", include_in_schema=False)
+def root_to_docs():
+    return RedirectResponse(url="/docs")
 
 
 if __name__ == "__main__":

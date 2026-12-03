@@ -5,7 +5,7 @@ from pydantic import ValidationError
 from sqlalchemy.exc import IntegrityError
 from ..controllers import orders as controller
 from ..schemas import orders as schema
-from ..models import customer as customer_model
+from ..models import customers as customer_model
 from ..models import sandwiches as sandwich_model
 from ..models import model_loader  # imports every model so SQLAlchemy can resolve relationships
 
@@ -21,7 +21,7 @@ def test_guest_checkout_builds_order_with_total_and_tracking_number(db_session):
     db_session.query.return_value.filter.return_value.all.return_value = []      # no recipe rows -> nothing to check
 
     request = schema.GuestCheckout(
-        name="Sam", phone_number="7045550101", order_type="Pickup",
+        name="Sam", phone_number="7045550101", order_type="takeout",
         items=[{"menu_item_id": 1, "amount": 2}]
     )
     order = controller.checkout(db_session, request)
@@ -34,7 +34,7 @@ def test_guest_checkout_builds_order_with_total_and_tracking_number(db_session):
 
 
 def sam(**changes):
-    request = {"name": "Sam", "phone_number": "7045550101", "order_type": "Pickup",
+    request = {"name": "Sam", "phone_number": "7045550101", "order_type": "takeout",
                "items": [{"menu_item_id": 1, "amount": 1}]}
     return schema.GuestCheckout(**{**request, **changes})
 
@@ -53,7 +53,7 @@ def test_checkout_totals_every_item_from_menu_prices(db_session):
 
 
 def test_returning_email_reuses_the_same_customer(db_session):
-    returning = customer_model.Customer(customer_id=7, name="Sam", email="sam@example.com")
+    returning = customer_model.Customer(id=7, name="Sam", email="sam@example.com")
     blt = sandwich_model.Sandwich(id=1, sandwich_name="BLT", price=Decimal("8.50"))
     db_session.query.return_value.filter.return_value.first.side_effect = [returning, blt]  # email lookup, then menu
     db_session.query.return_value.filter.return_value.all.return_value = []
@@ -107,6 +107,8 @@ def test_database_error_rolls_back_and_returns_400(db_session):
     {"items": [{"menu_item_id": 1, "amount": 0}]},       # zero of something
     {"name": ""},                                        # no name
     {"phone_number": "123"},                             # too short to call back
+    {"order_type": "banana"},                            # not dine_in, takeout, or delivery
+    {"order_type": "dine_in"},                           # dine-in without a table number
 ])
 def test_bad_checkout_requests_are_rejected(bad_change):
     with pytest.raises(ValidationError):
@@ -114,13 +116,25 @@ def test_bad_checkout_requests_are_rejected(bad_change):
 
 
 def test_delivery_with_address_is_accepted():
-    request = sam(order_type="Delivery", address="9201 University City Blvd")
+    request = sam(order_type="delivery", address="9201 University City Blvd")
     assert request.address == "9201 University City Blvd"
 
 
 def test_delivery_without_address_is_rejected():
     with pytest.raises(ValidationError):
         schema.GuestCheckout(
-            name="Sam", phone_number="7045550101", order_type="Delivery",
+            name="Sam", phone_number="7045550101", order_type="delivery",
             items=[{"menu_item_id": 1, "amount": 1}]
         )
+
+
+def test_checkout_keeps_only_the_details_for_its_order_type(db_session):
+    blt = sandwich_model.Sandwich(id=1, sandwich_name="BLT", price=Decimal("8.50"))
+    db_session.query.return_value.filter.return_value.first.return_value = blt
+    db_session.query.return_value.filter.return_value.all.return_value = []
+
+    order = controller.checkout(db_session, sam(order_type="dine_in", table_number=5, preferred_pickup_time="6 PM"))
+
+    assert order.table_number == 5
+    assert order.preferred_pickup_time is None   # only kept for takeout
+    assert order.delivery_address is None        # only kept for delivery

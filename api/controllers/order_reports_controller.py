@@ -10,8 +10,11 @@ from ..models.sandwiches import Sandwich
 from ..schemas.order_reports import (
     DailyRevenueResponse,
     DateRangeOrdersResponse,
+    OrdersByTypeResponse,
     OrderSummaryItem,
 )
+
+ORDER_TYPES = ("dine_in", "takeout", "delivery")
 
 
 # =====================================================================
@@ -57,6 +60,9 @@ def _to_order_summary(order: Order) -> OrderSummaryItem:
         order_status=order.order_status,
         total_price=_extract_order_total(order),
         order_type=order.order_type,
+        table_number=getattr(order, "table_number", None),
+        preferred_pickup_time=getattr(order, "preferred_pickup_time", None),
+        delivery_address=getattr(order, "delivery_address", None),
     )
 
 
@@ -81,10 +87,16 @@ def get_daily_revenue(db: Session, target_date: Optional[date] = None) -> DailyR
 
     total_revenue = round(sum(_extract_order_total(order) for order in orders), 2)
 
+    paid = [p for p in (getattr(order, "payment", None) for order in orders)
+            if p is not None and p.transaction_status == "Approved"]
+    paid_total = round(sum(float(p.amount) for p in paid), 2)
+
     return DailyRevenueResponse(
         report_date=query_date,
         total_price=total_revenue,
         order_count=len(orders),
+        paid_total=paid_total,
+        paid_order_count=len(paid),
     )
 
 
@@ -126,4 +138,14 @@ def get_orders_in_date_range(
         order_count=len(items),
         total_price=total_amount,
         orders=items,
+    )
+
+def get_orders_by_type(db: Session, order_type: Optional[str] = None) -> OrdersByTypeResponse:
+    orders = db.query(Order).order_by(Order.order_date.desc(), Order.id.desc()).all()
+    summary = {kind: sum(1 for o in orders if o.order_type == kind) for kind in ORDER_TYPES}
+    shown = [o for o in orders if order_type is None or o.order_type == order_type]
+    return OrdersByTypeResponse(
+        order_summary=summary,
+        total_orders=len(shown),
+        orders=[_to_order_summary(o) for o in shown],
     )

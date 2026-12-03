@@ -1,20 +1,33 @@
+import re
+from collections import Counter
 from datetime import date, datetime, timezone
-from typing import List
+from typing import List, Optional
 from fastapi import HTTPException, status
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from ..models import promotion as promo_model
+from ..models.order_details import OrderDetail
 from ..models.orders import Order
 from ..models.reviews import Review
 from ..models.sandwiches import Sandwich
 from ..schemas.customer_features import (
     ApplyPromoResponse,
+    CustomerComplaint,
+    DissatisfactionReportResponse,
     DishReviewsListResponse,
+    FlaggedDish,
     ReviewCreate,
     ReviewResponse,
     ReviewUpdate,
+    StaffReviewItem,
+    StaffReviewsResponse,
 )
+
+COMPLAINT_KEYWORDS = {
+    "cold", "salty", "bland", "small", "late",
+    "burnt", "raw", "warm", "expensive", "soggy", "slow", "dry",
+}
 
 
 def _get_promotion_model():
@@ -43,6 +56,14 @@ def create_review(db: Session, payload: ReviewCreate) -> ReviewResponse:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"Order with id {payload.order_id} not found.",
+            )
+        lines = getattr(order, "order_details", None)
+        if lines is not None and not any(
+            getattr(line, "menu_item_id", None) == payload.sandwich_id for line in lines
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Sandwich {payload.sandwich_id} is not part of order {payload.order_id}.",
             )
 
     review = Review(
@@ -119,6 +140,88 @@ def delete_review(db: Session, review_id: int) -> dict:
     return {"deleted": True, "id": review_id}
 
 
+def _complaint_reasons(comment: Optional[str]) -> List[str]:
+    if not comment:
+        return []
+    words = set(re.findall(r"\b\w+\b", comment.lower()))
+    return sorted(words & COMPLAINT_KEYWORDS)
+
+
+
+def list_reviews(db: Session, sandwich_id: Optional[int] = None, complaints_only: bool = False) -> StaffReviewsResponse:
+    query = db.query(Review)
+    if sandwich_id is not None:
+        query = query.filter(Review.sandwich_id == sandwich_id)
+    if complaints_only:
+        query = query.filter(Review.rating <= 3)
+    reviews = query.order_by(Review.created_at.desc(), Review.id.desc()).all()
+
+    items = []
+    for review in reviews:
+        unhappy = review.rating <= 3
+        items.append(StaffReviewItem(
+            review_id=review.id,
+            sandwich_id=review.sandwich_id,
+            sandwich_name=review.sandwich.sandwich_name if review.sandwich else None,
+            order_id=review.order_id,
+            customer_name=review.customer_name,
+            rating=review.rating,
+            status="Dissatisfied" if unhappy else "Satisfied",
+            comment=review.comment,
+            dissatisfaction_reasons=_complaint_reasons(review.comment) if unhappy else [],
+            created_at=review.created_at,
+        ))
+    return StaffReviewsResponse(total_reviews=len(items), reviews=items)
+
+
+
+def dissatisfaction_report(db: Session, max_rating: float = 3.0, max_orders: int = 20) -> DissatisfactionReportResponse:
+    ordered = dict(
+        db.query(OrderDetail.menu_item_id, func.coalesce(func.sum(OrderDetail.amount), 0))
+        .join(Order, OrderDetail.order_id == Order.id)
+        .filter(func.lower(Order.order_status) != "cancelled")
+        .group_by(OrderDetail.menu_item_id)
+        .all()
+    )
+
+    overall_reasons = Counter()
+    flagged = []
+    for dish in db.query(Sandwich).order_by(Sandwich.id).all():
+        reviews = db.query(Review).filter(Review.sandwich_id == dish.id).all()
+        average = round(sum(r.rating for r in reviews) / len(reviews), 2) if reviews else None
+        complaints = [r for r in reviews if r.rating <= 3]
+
+        reasons = Counter()
+        for review in complaints:
+            found = _complaint_reasons(review.comment)
+            reasons.update(found)
+            overall_reasons.update(found)
+
+        order_count = int(ordered.get(dish.id, 0))
+        less_popular = order_count <= max_orders
+        has_complaints = (average is not None and average <= max_rating) or len(complaints) > 0
+        if less_popular or has_complaints:
+            flagged.append(FlaggedDish(
+                sandwich_id=dish.id,
+                sandwich_name=dish.sandwich_name,
+                order_count=order_count,
+                average_rating=average,
+                total_reviews=len(reviews),
+                complaint_count=len(complaints),
+                less_popular=less_popular,
+                has_customer_complaints=has_complaints,
+                dissatisfaction_reasons=dict(reasons.most_common()),
+                customer_complaints=[CustomerComplaint(review_id=r.id, rating=r.rating, comment=r.comment)
+                                     for r in complaints],
+            ))
+
+    flagged.sort(key=lambda d: (d.order_count, d.average_rating if d.average_rating is not None else 6))
+    return DissatisfactionReportResponse(
+        overall_dissatisfaction_reasons=dict(overall_reasons.most_common()),
+        flagged_dishes=flagged,
+    )
+
+
 # =====================================================================
 # PRESENTATION SECTION [AJ - Customer Function 2]: Promo Validation
 # Talking point: Checks expiration date and active flag so expired or
@@ -127,6 +230,14 @@ def delete_review(db: Session, review_id: int) -> dict:
 def _validate_promo_not_expired(promo) -> None:
     today = date.today()
     now_utc = datetime.now(timezone.utc)
+
+    for active_attr in ("is_active", "active"):
+        value = getattr(promo, active_attr, None)
+        if value is not None and not value:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Promotional code is inactive.",
+            )
 
     for attr in ("expiration_date", "expires_at", "valid_until", "expiry_date"):
         exp = getattr(promo, attr, None)
@@ -147,30 +258,17 @@ def _validate_promo_not_expired(promo) -> None:
                 )
             return
 
-    for active_attr in ("is_active", "active"):
-        if hasattr(promo, active_attr) and getattr(promo, active_attr) is False:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Promotional code is inactive.",
-            )
-
 
 # =====================================================================
 # PRESENTATION SECTION [AJ - Customer Function 2]: Apply Promo Code
 # Talking point: Looks up the promo case-insensitively, calculates
 # percentage or flat discount, links promo_id on Order, and updates price.
 # =====================================================================
-def apply_promo_to_order(db: Session, order_id: int, code: str) -> ApplyPromoResponse:
+def find_valid_promo(db: Session, code: str):
+    """Find a promo code (case-insensitive) and make sure it is active and not expired."""
     PromotionModel = _get_promotion_model()
-
-    order = db.query(Order).filter(Order.id == order_id).first()
-    if not order:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Order with id {order_id} not found.",
-        )
-
     normalized_code = code.strip().upper()
+
     code_col = None
     for attr in ("code", "promo_code", "name"):
         if hasattr(PromotionModel, attr):
@@ -190,14 +288,11 @@ def apply_promo_to_order(db: Session, order_id: int, code: str) -> ApplyPromoRes
         )
 
     _validate_promo_not_expired(promo)
+    return promo, normalized_code
 
-    original_total = round(float(order.total_price or 0.0), 2)
-    if original_total <= 0:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Cannot apply promotional code to an order with zero or negative total.",
-        )
 
+def compute_discount(promo, original_total: float) -> tuple[str, float, float]:
+    """Return (discount_type, discount_value, discount_amount) for this promo on this total."""
     pct_val = (
         getattr(promo, "discount_percent", None)
         or getattr(promo, "percentage", None)
@@ -211,23 +306,49 @@ def apply_promo_to_order(db: Session, order_id: int, code: str) -> ApplyPromoRes
     )
 
     if pct_val is not None and float(pct_val) > 0:
-        discount_type = "percentage"
         discount_value = float(pct_val)
-        discount_amount = round(original_total * (discount_value / 100.0), 2)
-    elif flat_val is not None and float(flat_val) > 0:
-        discount_type = "flat"
+        return "percentage", discount_value, round(original_total * (discount_value / 100.0), 2)
+    if flat_val is not None and float(flat_val) > 0:
         discount_value = float(flat_val)
-        discount_amount = round(min(original_total, discount_value), 2)
-    else:
+        return "flat", discount_value, round(min(original_total, discount_value), 2)
+    raise HTTPException(
+        status_code=status.HTTP_400_BAD_REQUEST,
+        detail="Promotional code does not have a valid discount value configured.",
+    )
+
+
+def apply_promo_to_order(db: Session, order_id: int, code: str) -> ApplyPromoResponse:
+    order = db.query(Order).filter(Order.id == order_id).first()
+    if not order:
         raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Promotional code does not have a valid discount value configured.",
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Order with id {order_id} not found.",
         )
 
+    promo, normalized_code = find_valid_promo(db, code)
+
+    if order.promo_id is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="A promotional code has already been applied to this order.",
+        )
+    if getattr(order, "payment", None) is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This order has already been paid. Apply promotional codes before paying.",
+        )
+
+    original_total = round(float(order.total_price or 0.0), 2)
+    if original_total <= 0:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Cannot apply promotional code to an order with zero or negative total.",
+        )
+
+    discount_type, discount_value, discount_amount = compute_discount(promo, original_total)
     final_total = round(max(0.0, original_total - discount_amount), 2)
     order.total_price = final_total
     order.promo_id = promo.id
-
     db.commit()
     db.refresh(order)
 

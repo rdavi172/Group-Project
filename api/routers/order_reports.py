@@ -1,14 +1,15 @@
 from datetime import date
-from typing import Optional
+from typing import Literal, Optional
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from ..controllers.order_reports_controller import (
     get_daily_revenue,
+    get_orders_by_type,
     get_orders_in_date_range,
 )
 from ..dependencies.database import get_db
-from ..schemas.order_reports import DailyRevenueResponse, DateRangeOrdersResponse
+from ..schemas.order_reports import DailyRevenueResponse, DateRangeOrdersResponse, OrdersByTypeResponse
 
 # =====================================================================
 # PRESENTATION SECTION [AJ - Staff Reporting Router]: Endpoints
@@ -48,3 +49,17 @@ def orders_by_date_range_endpoint(
     db: Session = Depends(get_db),
 ) -> DateRangeOrdersResponse:
     return get_orders_in_date_range(db=db, start_date=start_date, end_date=end_date)
+
+
+@router.get(
+    "/by-type",
+    response_model=OrdersByTypeResponse,
+    summary="List orders by dine_in, takeout, or delivery",
+)
+def orders_by_type_endpoint(
+    order_type: Optional[Literal["dine_in", "takeout", "delivery"]] = Query(
+        default=None, description="Leave empty for all orders"
+    ),
+    db: Session = Depends(get_db),
+) -> OrdersByTypeResponse:
+    return get_orders_by_type(db=db, order_type=order_type)

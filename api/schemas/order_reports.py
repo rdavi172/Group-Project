@@ -12,6 +12,8 @@ class DailyRevenueResponse(BaseModel):
     report_date: dt_date = Field(..., description="Target sales date (YYYY-MM-DD)")
     total_price: float = Field(..., ge=0, description="Total food sales revenue for the day")
     order_count: int = Field(..., ge=0, description="Number of matching orders included")
+    paid_total: float = Field(0.0, ge=0, description="Amount actually charged on orders with an approved payment")
+    paid_order_count: int = Field(0, ge=0, description="Number of orders with an approved payment")
 
 
 class OrderSummaryItem(BaseModel):
@@ -25,7 +27,16 @@ class OrderSummaryItem(BaseModel):
     order_status: Optional[str] = None
     total_price: Optional[float] = None
     order_type: Optional[str] = None
+    table_number: Optional[int] = None
+    preferred_pickup_time: Optional[str] = None
+    delivery_address: Optional[str] = None
     extra: dict[str, Any] = Field(default_factory=dict)
+
+
+class OrdersByTypeResponse(BaseModel):
+    order_summary: dict[str, int] = Field(..., description="Order count for dine_in, takeout, and delivery")
+    total_orders: int = Field(..., ge=0, description="Orders in the list below (after the optional filter)")
+    orders: List[OrderSummaryItem]
 
 
 class DateRangeOrdersResponse(BaseModel):

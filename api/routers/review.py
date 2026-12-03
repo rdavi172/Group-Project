@@ -1,19 +1,24 @@
-from fastapi import APIRouter, Depends, status
+from typing import Optional
+from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.orm import Session
 
 from ..controllers.customer_features_controller import (
     create_review,
     delete_review,
+    dissatisfaction_report,
     get_review_by_id,
+    list_reviews,
     list_reviews_for_sandwich,
     update_review,
 )
 from ..dependencies.database import get_db
 from ..schemas.customer_features import (
     DishReviewsListResponse,
+    DissatisfactionReportResponse,
     ReviewCreate,
     ReviewResponse,
     ReviewUpdate,
+    StaffReviewsResponse,
 )
 
 # =====================================================================
@@ -54,3 +59,26 @@ def patch_review(
 @router.delete("/{review_id}")
 def remove_review(review_id: int, db: Session = Depends(get_db)) -> dict:
     return delete_review(db=db, review_id=review_id)
+
+staff_router = APIRouter(
+    prefix="/reviews",
+    tags=["Reviews - Staff"],
+)
+
+
+@staff_router.get("/", response_model=StaffReviewsResponse)
+def get_all_reviews(
+    sandwich_id: Optional[int] = Query(None, description="Only reviews for this sandwich"),
+    complaints_only: bool = Query(False, description="Only reviews rated 3 stars or less"),
+    db: Session = Depends(get_db),
+) -> StaffReviewsResponse:
+    return list_reviews(db=db, sandwich_id=sandwich_id, complaints_only=complaints_only)
+
+
+@staff_router.get("/dissatisfaction", response_model=DissatisfactionReportResponse)
+def get_dissatisfaction_report(
+    max_rating: float = Query(3.0, ge=1, le=5, description="Flag dishes averaging this rating or lower"),
+    max_orders: int = Query(20, ge=0, description="Flag dishes ordered this many times or fewer"),
+    db: Session = Depends(get_db),
+) -> DissatisfactionReportResponse:
+    return dissatisfaction_report(db=db, max_rating=max_rating, max_orders=max_orders)

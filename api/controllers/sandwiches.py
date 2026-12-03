@@ -1,6 +1,8 @@
 from sqlalchemy.orm import Session
 from fastapi import HTTPException, status, Response
 from ..models import sandwiches as model
+from ..models import recipes as recipe_model
+from . import promotions as promotions_controller
 from sqlalchemy.exc import SQLAlchemyError, IntegrityError
 
 
@@ -67,12 +69,14 @@ def delete(db: Session, item_id):
         item = db.query(model.Sandwich).filter(model.Sandwich.id == item_id)
         if not item.first():
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Id not found!")
+        # its recipe rows go with it; if it's in an order or has reviews, MySQL refuses and nothing is deleted
+        db.query(recipe_model.Recipe).filter_by(sandwich_id=item_id).delete(synchronize_session=False)
         item.delete(synchronize_session=False)
         db.commit()
     except IntegrityError:
         db.rollback()
         raise HTTPException(status_code=status.HTTP_409_CONFLICT,
-                            detail="This menu item is part of existing orders or recipes, so it can't be deleted.")
+                            detail="This menu item is part of existing orders or has reviews, so it can't be deleted.")
     except SQLAlchemyError as e:
         error = str(e.__dict__['orig'])
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=error)
@@ -93,3 +97,19 @@ def search_by_category(db: Session, category: str):
         error = str(e.__dict__['orig'])
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=error)
     return items
+
+
+# Customer: how orders can be received, promo codes usable today, and the menu
+ORDER_TYPE_OPTIONS = [
+    {"type": "dine_in", "required_field": "table_number"},
+    {"type": "takeout", "optional_field": "preferred_pickup_time"},
+    {"type": "delivery", "required_field": "address"},
+]
+
+
+def get_menu(db: Session):
+    return {
+        "supported_order_types": ORDER_TYPE_OPTIONS,
+        "active_promotions": promotions_controller.read_active(db),
+        "menu": read_all(db),
+    }

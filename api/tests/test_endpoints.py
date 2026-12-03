@@ -19,7 +19,7 @@ def client(mocker):
 
 
 ORDER = {"id": 1, "customer_id": 1, "tracking_number": "TRK-1A2B3C4D", "order_status": "Pending",
-         "total_price": 17.0, "order_type": "Pickup", "order_details": [], "payment": None}
+         "total_price": 17.0, "order_type": "takeout", "order_details": [], "payment": None}
 PAYMENT = {"id": 1, "order_id": 1, "payment_type": "Credit Card", "card_information": "**** 4242",
            "amount": 17.0, "transaction_status": "Approved"}
 
@@ -28,7 +28,7 @@ def test_checkout_endpoint_hands_the_request_to_the_controller(client, mocker):
     checkout = mocker.patch.object(orders_controller, "checkout", return_value=ORDER)
 
     response = client.post("/orders/checkout", json={
-        "name": "Sam", "phone_number": "7045550101", "order_type": "Pickup",
+        "name": "Sam", "phone_number": "7045550101", "order_type": "takeout",
         "items": [{"menu_item_id": 1, "amount": 2}]
     })
 
@@ -43,7 +43,7 @@ def test_checkout_endpoint_rejects_a_bad_body_before_the_controller(client, mock
     checkout = mocker.patch.object(orders_controller, "checkout")
 
     response = client.post("/orders/checkout", json={"name": "Sam", "phone_number": "7045550101",
-                                                      "order_type": "Pickup", "items": []})
+                                                      "order_type": "takeout", "items": []})
 
     assert response.status_code == 422
     checkout.assert_not_called()

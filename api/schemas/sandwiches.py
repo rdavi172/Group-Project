@@ -1,6 +1,7 @@
 from datetime import datetime
 from typing import Optional
 from pydantic import BaseModel, Field
+from .promotions import PromotionResponse
 
 
 class SandwichBase(BaseModel):
@@ -26,3 +27,15 @@ class Sandwich(SandwichBase):
 
     class ConfigDict:
         from_attributes = True
+
+
+class OrderTypeOption(BaseModel):
+    type: str
+    required_field: Optional[str] = None
+    optional_field: Optional[str] = None
+
+
+class MenuResponse(BaseModel):
+    supported_order_types: list[OrderTypeOption]
+    active_promotions: list[PromotionResponse]
+    menu: list[Sandwich]

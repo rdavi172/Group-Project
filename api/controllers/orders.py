@@ -1,11 +1,13 @@
 import uuid
+from decimal import Decimal
 from sqlalchemy.orm import Session
 from fastapi import HTTPException, status, Response, Depends
 from ..models import orders as model
-from ..models import customer as customer_model
+from ..models import customers as customer_model
 from ..models import order_details as order_detail_model
 from ..models import sandwiches as sandwich_model
 from .order_details import use_ingredients
+from .customer_features_controller import compute_discount, find_valid_promo
 from sqlalchemy.exc import SQLAlchemyError
 
 
@@ -16,7 +18,10 @@ def create(db: Session, request):
         tracking_number=request.tracking_number,
         order_status=request.order_status,
         total_price=request.total_price,
-        order_type=request.order_type
+        order_type=request.order_type,
+        table_number=getattr(request, "table_number", None),
+        preferred_pickup_time=getattr(request, "preferred_pickup_time", None),
+        delivery_address=getattr(request, "delivery_address", None)
     )
 
     try:
@@ -99,7 +104,7 @@ def checkout(db: Session, request):
             customer = customer_model.Customer(
                 name=request.name,
                 email=request.email,
-                phone_number=request.phone_number,
+                phone=request.phone_number,
                 address=request.address
             )
 
@@ -114,15 +119,21 @@ def checkout(db: Session, request):
                                     detail=f"Menu item {item.menu_item_id} not found!")
             menu[item.menu_item_id] = sandwich
 
-        # 3. check stock for the whole order at once, then take the ingredients out
+
+        promo = find_valid_promo(db, request.promo_code)[0] if request.promo_code else None
+
+
         use_ingredients(db, [(item.menu_item_id, item.amount) for item in request.items])
 
-        # 4. the order, with a tracking number the guest can use later
+
         new_order = model.Order(
             customer=customer,
             tracking_number=f"TRK-{uuid.uuid4().hex[:8].upper()}",
             order_status="Pending",
             order_type=request.order_type,
+            table_number=request.table_number if request.order_type == "dine_in" else None,
+            preferred_pickup_time=request.preferred_pickup_time if request.order_type == "takeout" else None,
+            delivery_address=request.address if request.order_type == "delivery" else None,
             total_price=0
         )
 
@@ -138,6 +149,10 @@ def checkout(db: Session, request):
                 subtotal=subtotal,
                 special_instructions=item.special_instructions
             ))
+        if promo is not None:
+            discount = compute_discount(promo, float(total))[2]
+            total = Decimal(str(round(float(total) - discount, 2)))
+            new_order.promotion = promo
         new_order.total_price = total
 
         # 6. one add + one commit saves the customer, the order, every line and the stock changes together

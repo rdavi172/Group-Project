@@ -117,8 +117,8 @@ def client(db_session, monkeypatch):
             pass
 
     app.dependency_overrides[get_db] = override_get_db
-    with TestClient(app) as test_client:
-        yield test_client
+    # not "with TestClient(app)": that runs the startup hook, which needs a running MySQL server
+    yield TestClient(app)
     app.dependency_overrides.clear()
 
 
